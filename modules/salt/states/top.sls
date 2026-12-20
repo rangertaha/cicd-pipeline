@@ -1,5 +1,0 @@
-base:
-  '*':
-    - core
-    - tmux
-    - jenkins

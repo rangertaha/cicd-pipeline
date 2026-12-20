@@ -1,11 +1,24 @@
 # Changelog
 
-All notable changes to this project will be documented in this file.
+## [1.0.0]
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+### Changed
+* Needs Terraform 1.7 or newer. The `salt-masterless` provisioner was removed from Terraform, so cloud-init installs Jenkins instead, and the Salt states are gone.
+* Ubuntu 24.04 LTS from the Canonical SSM parameter instead of a fixed AMI, which only worked in one region.
+* Java 21 and the current Jenkins signing key. Java 8 and the old key no longer work with current Jenkins.
+* Jenkins listens on 8080 only. Port 80 never worked, since Jenkins doesn't run as root.
+* `allowed_ssh_cidrs` and `allowed_web_cidrs` are required, instead of defaulting to `0.0.0.0/0`.
+* The module takes the public key as a string, and no longer configures the AWS provider.
+* Encrypted gp3 root volume, declared as `root_block_device`, and IMDSv2 required.
+* Key pair and security group names use a prefix, so two deploys in one region don't collide.
 
+### Added
+* `instance_type`, `volume_size`, `subnet_id`, `ami_id` and `tags` inputs.
+* `jenkins_url`, `instance_id` and `security_group_id` outputs.
+* `terraform test` tests with a mocked AWS provider.
 
+### Removed
+* The empty Azure module and example.
 
 ## [0.1.0] - 2020-09-17
 ### Initial...

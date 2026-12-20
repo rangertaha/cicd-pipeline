@@ -43,4 +43,11 @@ old/
 
 plan.out
 *.log
+modules/**/.terraform.lock.hcl
 .idea/
+# plans and local notes
+plans/
+.claude/plans/
+PLAN.md
+*.plan.md
+docs/superpowers/

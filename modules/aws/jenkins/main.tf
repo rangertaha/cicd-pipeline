@@ -1,101 +1,94 @@
-provider "aws" {
-  region = var.region
+locals {
+  tags = merge(var.tags, {
+    Name    = "${var.name}-${var.release}"
+    Version = var.release
+  })
+}
+
+data "aws_ssm_parameter" "ubuntu" {
+  count = var.ami_id == null ? 1 : 0
+  name  = "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
+}
+
+data "aws_subnet" "selected" {
+  count = var.subnet_id == null ? 0 : 1
+  id    = var.subnet_id
 }
 
 resource "aws_key_pair" "jenkins" {
-  key_name = "${var.name}_key"
-  public_key = file(pathexpand(var.public_key))
-
-  tags = {
-    Name = "${var.name}-${var.release}"
-    Version = var.release
-  }
+  key_name_prefix = "${var.name}-"
+  public_key      = var.public_key
+  tags            = local.tags
 }
-
 
 resource "aws_security_group" "jenkins" {
-  name = "${var.name}_sg"
-  description = "Allow ssh and web traffic"
-  ingress {
-    description = "Allow SSH"
-    from_port = 22
-    to_port = 22
-    protocol = "tcp"
-    cidr_blocks = var.whitelisted_ssh
-  }
-  ingress {
-    description = "Allow HTTP"
-    from_port = 80
-    to_port = 80
-    protocol = "tcp"
-    cidr_blocks = var.whitelisted_web
-  }
-  ingress {
-    description = "Allow HTTP"
-    from_port = 8080
-    to_port = 8080
-    protocol = "tcp"
-    cidr_blocks = var.whitelisted_web
-  }
-  egress {
-    description = "Allow all outbound!"
-    from_port = 0
-    to_port = 0
-    protocol = "-1"
-    cidr_blocks = [
-      "0.0.0.0/0"]
-  }
-  tags = {
-    Name = "${var.name}-${var.release}"
-    Version = var.release
+  name_prefix = "${var.name}-"
+  description = "SSH and Jenkins web access"
+  vpc_id      = var.subnet_id == null ? null : data.aws_subnet.selected[0].vpc_id
+  tags        = local.tags
+
+  lifecycle {
+    create_before_destroy = true
   }
 }
 
+resource "aws_vpc_security_group_ingress_rule" "ssh" {
+  for_each          = toset(var.allowed_ssh_cidrs)
+  security_group_id = aws_security_group.jenkins.id
+  description       = "SSH"
+  ip_protocol       = "tcp"
+  from_port         = 22
+  to_port           = 22
+  cidr_ipv4         = each.value
+  tags              = local.tags
+}
+
+resource "aws_vpc_security_group_ingress_rule" "web" {
+  for_each          = toset(var.allowed_web_cidrs)
+  security_group_id = aws_security_group.jenkins.id
+  description       = "Jenkins"
+  ip_protocol       = "tcp"
+  from_port         = 8080
+  to_port           = 8080
+  cidr_ipv4         = each.value
+  tags              = local.tags
+}
+
+resource "aws_vpc_security_group_egress_rule" "all" {
+  security_group_id = aws_security_group.jenkins.id
+  description       = "All outbound"
+  ip_protocol       = "-1"
+  cidr_ipv4         = "0.0.0.0/0"
+  tags              = local.tags
+}
 
 resource "aws_instance" "jenkins" {
-  key_name = aws_key_pair.jenkins.key_name
+  ami                    = coalesce(var.ami_id, one(data.aws_ssm_parameter.ubuntu[*].insecure_value))
+  instance_type          = var.instance_type
+  key_name               = aws_key_pair.jenkins.key_name
+  subnet_id              = var.subnet_id
+  vpc_security_group_ids = [aws_security_group.jenkins.id]
+  user_data              = file("${path.module}/cloud-init.yaml")
+  tags                   = local.tags
+  volume_tags            = local.tags
 
-  #  Ubuntu Server 20.04 LTS (HVM), SSD Volume Type
-  ami = "ami-07efac79022b86107"
-  instance_type = "t3.micro"
-
-  tags = {
-    Name = "${var.name}-${var.release}"
-    Version = var.release
+  metadata_options {
+    http_tokens = "required"
   }
 
-  volume_tags = {
-    Name = "${var.name}-${var.release}"
-    Version = var.release
+  root_block_device {
+    volume_type = "gp3"
+    volume_size = var.volume_size
+    encrypted   = true
   }
 
-  vpc_security_group_ids = [
-    aws_security_group.jenkins.id
-  ]
-
-  provisioner "salt-masterless" {
-    local_state_tree = "../../modules/salt/states"
-    connection {
-      type = "ssh"
-      user = "ubuntu"
-      private_key = file(pathexpand(var.private_key))
-      host = self.public_ip
-    }
-  }
-
-  ebs_block_device {
-    device_name = "/dev/sda1"
-    volume_type = "gp2"
-    volume_size = 30
+  lifecycle {
+    ignore_changes = [ami]
   }
 }
 
 resource "aws_eip" "jenkins" {
-  vpc = true
+  domain   = "vpc"
   instance = aws_instance.jenkins.id
-
-  tags = {
-    Name = "${var.name}-${var.release}"
-    Version = var.release
-  }
+  tags     = local.tags
 }
